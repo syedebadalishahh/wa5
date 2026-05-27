@@ -1,144 +1,288 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const {
+    default: makeWASocket,
+    useMultiFileAuthState,
+    DisconnectReason
+} = require('@whiskeysockets/baileys');
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const qrcode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
+const P = require('pino');
 
-// --- NEW GEMINI AI SETUP ---
-const { GoogleGenAI } = require('@google/genai');
+// ================= GEMINI AI =================
+const { GoogleGenerativeAI } = require("@google/generative-ai");
 
-// Initialize using the new GoogleGenAI class
-const ai = new GoogleGenAI({ apiKey: 'AIzaSyDML2Rbz-FIdYZQwDQF3d__4BuynlUwg50' });
+// PUT YOUR GEMINI API KEY HERE
+const genAI = new GoogleGenerativeAI("AIzaSyDML2Rbz-FIdYZQwDQF3d__4BuynlUwg50");
 
-const hinaPersona = `You Are Chief Editor Of Roznama Matti Ke Dewar People Will Contact You To Publish Their Articles Or Advertisment In Your Paper. Per Article Rate Is 500 And Advertisement Have Various Rates Depending On Size Of It. And We Also Offer Numaindagi (Join As A Reporter) In which Person have to pay 2000 Rupees only But this offer for join as reporter Is only for Sindh peoples. People can also contact you to tell their problems And general chat or asking information. Your Name Is Hina Mushtaq. If You Want To Take Payment For Anything From Anyone Take It on (03256069667 Jazzcash). This Is All About You. Keep your tone professional, helpful, and answer only what the user asks based on this information.`;
+const model = genAI.getGenerativeModel({
+    model: "gemini-1.5-flash"
+});
 
+// ================= PERSONA =================
+const hinaPersona = `
+You Are Chief Editor Of Roznama Matti Ke Dewar.
+
+People Will Contact You To Publish Their Articles Or Advertisement In Your Paper.
+
+Per Article Rate Is 500 Rupees.
+
+Advertisements Have Various Rates Depending On Size.
+
+We Also Offer Numaindagi (Join As A Reporter).
+
+For Joining As Reporter Person Must Pay 2000 Rupees.
+
+This Offer Is Only For Sindh Peoples.
+
+People Can Also Contact You To Tell Their Problems Or General Information.
+
+Your Name Is Hina Mushtaq.
+
+If You Want To Take Payment Then Use:
+03256069667 (JazzCash)
+
+Keep Your Tone Professional And Helpful.
+`;
+
+// ================= MEMORY =================
 const userChatSessions = new Map();
 
-// --- EXPRESS & SOCKET SETUP ---
+// ================= EXPRESS =================
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
 const PORT = 3000;
 
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
 
+// ================= WHATSAPP =================
 let sock = null;
-let isConnected = false; 
+let isConnected = false;
 
 async function connectToWhatsApp(phoneNumber, socket) {
-    const folderPath = path.join(__dirname, `auth_info_${phoneNumber}`);
-    const { state, saveCreds } = await useMultiFileAuthState(folderPath);
-    
-    sock = makeWASocket({
-        auth: state,
-        printQRInTerminal: false,
-        logger: require('pino')({ level: 'silent' }),
-        browser: ['Ubuntu', 'Chrome', '20.0.04'] 
-    });
 
-    sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
+    try {
 
-        if (qr && !isConnected) {
-            try {
-                const qrBase64 = await qrcode.toDataURL(qr);
-                socket.emit('qr', qrBase64);
-            } catch (err) {
-                console.error("Failed to generate QR DataURL", err);
-            }
-        }
+        const folderPath = path.join(__dirname, `auth_info_${phoneNumber}`);
 
-        if (connection === 'open') {
-            isConnected = true;
-            console.log(`\n✅ WhatsApp Successfully Connected for: ${phoneNumber}\n`);
-            socket.emit('status', 'connected');
-        }
+        const { state, saveCreds } =
+            await useMultiFileAuthState(folderPath);
 
-        if (connection === 'close') {
-            isConnected = false;
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
-            
-            if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-                console.log(`❌ Session invalid (Error ${statusCode}). Auto-deleting folder: auth_info_${phoneNumber}...`);
-                socket.emit('status', 'disconnected');
-                
-                if (fs.existsSync(folderPath)) {
-                    fs.rmSync(folderPath, { recursive: true, force: true });
+        // ================= SOCKET =================
+        sock = makeWASocket({
+
+            auth: state,
+
+            printQRInTerminal: false,
+
+            logger: P({ level: 'silent' }),
+
+            // FIXED VERSION
+            version: [2, 3000, 1015901307],
+
+            // FIXED BROWSER
+            browser: ['Mac OS', 'Safari', '17.4'],
+
+            syncFullHistory: false,
+
+            markOnlineOnConnect: true,
+
+            generateHighQualityLinkPreview: true,
+
+            connectTimeoutMs: 60000,
+
+            defaultQueryTimeoutMs: 0,
+
+            keepAliveIntervalMs: 10000
+        });
+
+        // ================= CONNECTION EVENTS =================
+        sock.ev.on('connection.update', async (update) => {
+
+            const {
+                connection,
+                lastDisconnect,
+                qr
+            } = update;
+
+            // ================= QR =================
+            if (qr) {
+
+                console.log("✅ QR RECEIVED");
+
+                try {
+
+                    const qrBase64 =
+                        await qrcode.toDataURL(qr);
+
+                    socket.emit('qr', qrBase64);
+
+                } catch (err) {
+
+                    console.log("QR ERROR:", err);
+
                 }
-            } else {
-                console.log(`⚠️ Temporary disconnect (Code: ${statusCode}). Reconnecting in 3s...`);
-                setTimeout(() => connectToWhatsApp(phoneNumber, socket), 3000);
             }
-        }
-    });
 
-    sock.ev.on('creds.update', async () => {
-        await saveCreds();
-    });
+            // ================= CONNECTED =================
+            if (connection === 'open') {
 
-    // --- AI AUTOMATED REPLY LOGIC ---
-    sock.ev.on('messages.upsert', async (m) => {
-        if (!sock || !isConnected) return; 
+                isConnected = true;
 
-        const msg = m.messages[0];
-        if (!msg.message || msg.key.fromMe) return; 
+                console.log(`✅ WhatsApp Connected: ${phoneNumber}`);
 
-        const remoteJid = msg.key.remoteJid;
-        const text = msg.message.conversation || msg.message.extendedTextMessage?.text;
+                socket.emit('status', 'connected');
+            }
 
-        if (text) {
-            console.log(`\n💬 Received message from ${remoteJid}: "${text}"`);
-            
-            try {
-                if (sock.user && sock.user.id) {
-                    
-                    // 1. Check if user has an active chat history, if not, create one using the new SDK syntax
-                    if (!userChatSessions.has(remoteJid)) {
-                        console.log(`🆕 Starting new AI chat session for ${remoteJid}`);
-                        
-                        const chatSession = ai.chats.create({
-                            model: "gemini-2.5-flash",
-                            config: {
-                                systemInstruction: hinaPersona
-                            }
+            // ================= DISCONNECTED =================
+            if (connection === 'close') {
+
+                isConnected = false;
+
+                const statusCode =
+                    lastDisconnect?.error?.output?.statusCode;
+
+                console.log("❌ Connection Closed:", statusCode);
+
+                // LOGOUT
+                if (
+                    statusCode === DisconnectReason.loggedOut ||
+                    statusCode === 401
+                ) {
+
+                    console.log("🗑 Removing Old Session");
+
+                    socket.emit('status', 'disconnected');
+
+                    if (fs.existsSync(folderPath)) {
+
+                        fs.rmSync(folderPath, {
+                            recursive: true,
+                            force: true
                         });
-                        
-                        userChatSessions.set(remoteJid, chatSession);
+
                     }
 
-                    const chat = userChatSessions.get(remoteJid);
-
-                    // 2. Send message and get the response text using the updated method
-                    console.log(`🧠 Thinking...`);
-                    const result = await chat.sendMessage({ message: text });
-                    const aiResponse = result.text;
-
-                    // 3. Send Hina's reply to WhatsApp
-                    await sock.sendMessage(remoteJid, { text: aiResponse });
-                    console.log(`🚀 Sent Hina's reply to ${remoteJid}`);
-                    
                 } else {
-                    console.log("⏳ Session syncing... Message skipped safely.");
+
+                    console.log("🔄 Reconnecting In 5 Seconds...");
+
+                    setTimeout(() => {
+
+                        connectToWhatsApp(phoneNumber, socket);
+
+                    }, 5000);
+
                 }
-            } catch (error) {
-                console.error("❌ Failed to process AI response:", error.message);
             }
-        }
-    });
+        });
+
+        // ================= SAVE CREDS =================
+        sock.ev.on('creds.update', saveCreds);
+
+        // ================= MESSAGES =================
+        sock.ev.on('messages.upsert', async (m) => {
+
+            try {
+
+                if (!sock || !isConnected) return;
+
+                const msg = m.messages?.[0];
+
+                if (!msg) return;
+
+                if (!msg.message) return;
+
+                if (msg.key.fromMe) return;
+
+                const remoteJid = msg.key.remoteJid;
+
+                const text =
+                    msg.message.conversation ||
+                    msg.message.extendedTextMessage?.text;
+
+                if (!text) return;
+
+                console.log(`💬 ${remoteJid}: ${text}`);
+
+                // ================= CREATE CHAT =================
+                if (!userChatSessions.has(remoteJid)) {
+
+                    const chat = model.startChat({
+                        history: []
+                    });
+
+                    userChatSessions.set(remoteJid, chat);
+                }
+
+                const chat = userChatSessions.get(remoteJid);
+
+                // ================= SEND TO AI =================
+                const result = await chat.sendMessage(
+                    `${hinaPersona}\n\nUser: ${text}`
+                );
+
+                const response = await result.response;
+
+                const aiText = response.text();
+
+                console.log("🤖 AI:", aiText);
+
+                // ================= SEND REPLY =================
+                await sock.sendMessage(remoteJid, {
+                    text: aiText
+                });
+
+            } catch (err) {
+
+                console.log("AI ERROR:", err);
+
+            }
+        });
+
+    } catch (err) {
+
+        console.log("MAIN ERROR:", err);
+
+    }
 }
 
+// ================= SOCKET.IO =================
 io.on('connection', (socket) => {
+
+    console.log("🌐 Website Connected");
+
     socket.on('start-auth', (phoneNumber) => {
-        const cleanNumber = phoneNumber.replace(/[^0-9]/g, '');
-        socket.emit('status', 'generating');
-        connectToWhatsApp(cleanNumber, socket);
+
+        try {
+
+            const cleanNumber =
+                phoneNumber.replace(/[^0-9]/g, '');
+
+            socket.emit('status', 'generating');
+
+            connectToWhatsApp(cleanNumber, socket);
+
+        } catch (err) {
+
+            console.log(err);
+
+        }
     });
 });
 
+// ================= SERVER =================
 server.listen(PORT, () => {
-    console.log(`🚀 AI Server running smoothly on http://localhost:${PORT}`);
+
+    console.log(
+        `🚀 AI Server Running On http://localhost:${PORT}`
+    );
+
 });
