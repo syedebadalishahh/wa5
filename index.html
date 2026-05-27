@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baileys WhatsApp Bot Panel</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background: #f0f2f5; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 400px; text-align: center; }
+        h2 { color: #075e54; margin-bottom: 20px; }
+        input { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; text-align: center; }
+        button { width: 100%; padding: 12px; background: #25d366; color: white; border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #128c7e; }
+        .status { margin-top: 15px; font-weight: 600; color: #555; }
+        #qrContainer { margin-top: 20px; display: none; }
+        #qrImage { width: 250px; height: 250px; border: 1px solid #ddd; padding: 10px; background: #fff; }
+        .connected { color: #25d366; font-size: 18px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>WhatsApp Bot Linker</h2>
+    
+    <div id="setupArea">
+        <input type="text" id="phoneInput" placeholder="e.g. +923256069667" value="+923256069667">
+        <button id="connectBtn" onclick="requestQR()">Connect WhatsApp</button>
+    </div>
+
+    <div class="status" id="statusText">Status: Idle</div>
+
+    <div id="qrContainer">
+        <p style="margin-bottom: 10px; font-size: 14px; color: #666;">Scan this QR code using Linked Devices in WhatsApp:</p>
+        <img id="qrImage" src="" alt="WhatsApp QR Code">
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    const phoneInput = document.getElementById('phoneInput');
+    const connectBtn = document.getElementById('connectBtn');
+    const statusText = document.getElementById('statusText');
+    const qrContainer = document.getElementById('qrContainer');
+    const qrImage = document.getElementById('qrImage');
+    const setupArea = document.getElementById('setupArea');
+
+    function requestQR() {
+        const number = phoneInput.value.trim();
+        if(!number) {
+            alert("Please enter a valid phone number!");
+            return;
+        }
+        // Send the phone number to Node.js backend
+        socket.emit('start-auth', number);
+    }
+
+    // Listen for QR code Base64 data from backend
+    socket.on('qr', (base64Data) => {
+        statusText.innerText = "Status: QR Generated. Scan Now!";
+        qrContainer.style.display = "block";
+        qrImage.src = base64Data;
+    });
+
+    // Listen for status changes
+    socket.on('status', (status) => {
+        if (status === 'generating') {
+            statusText.innerText = "Status: Generating QR Code...";
+        } 
+        else if (status === 'connected') {
+            statusText.innerHTML = "<span class='connected'>● Connected Successfully!</span>";
+            qrContainer.style.display = "none";
+            setupArea.style.display = "none"; // Hide inputs when connected
+        } 
+        else if (status === 'disconnected') {
+            statusText.innerText = "Status: Disconnected.";
+            setupArea.style.display = "block";
+        }
+    });
+</script>
+</body>
+</html>

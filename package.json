@@ -1,0 +1,26 @@
+{
+  "name": "matti-ke-dewar-ai-bot",
+  "version": "1.0.0",
+  "description": "WhatsApp AI Bot using Baileys and Google Gemini 2.5 Flash for Roznama Matti Ke Dewar",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "whatsapp",
+    "bot",
+    "baileys",
+    "gemini",
+    "ai"
+  ],
+  "author": "Roznama Matti Ke Dewar",
+  "license": "ISC",
+  "dependencies": {
+    "@google/genai": "^0.1.1",
+    "@whiskeysockets/baileys": "^6.7.9",
+    "express": "^4.19.2",
+    "pino": "^9.1.0",
+    "qrcode": "^1.5.3",
+    "socket.io": "^4.7.5"
+  }
+}
